@@ -136,8 +136,8 @@ jobs:
           # Stamp the tag into manifest.json so the plugin marketplace, which
           # reads the manifest rather than the tag, stops advertising the
           # previous release. The amend below carries it into the tagged commit,
-          # so the version and the tag can never disagree. Only this project has
-          # a manifest; the if keeps the step honest if the file is ever absent.
+          # so the version and the tag can never disagree. Only plugin repos
+          # have a manifest; the if keeps the step honest if the file is absent.
           if [ -f manifest.json ]; then
             node -e '
               const fs = require("fs")
