@@ -55,6 +55,24 @@ function parseClock(text) {
   return (h < 10 ? "0" + h : String(h)) + ":" + m[2]
 }
 
+// The settings window edits hours and minutes with steppers, so it needs the
+// inverse of parseClock: always two digits, always in range.
+function formatClock(hour, minute) {
+  var h = Math.max(0, Math.min(23, Math.round(hour)))
+  var m = Math.max(0, Math.min(59, Math.round(minute)))
+  return (h < 10 ? "0" + h : String(h)) + ":" + (m < 10 ? "0" + m : String(m))
+}
+
+function clockHour(clock, fallback) {
+  var m = /^([0-9]{2}):[0-9]{2}$/.exec(String(clock || ""))
+  return m ? parseInt(m[1], 10) : fallback
+}
+
+function clockMinute(clock, fallback) {
+  var m = /^[0-9]{2}:([0-9]{2})$/.exec(String(clock || ""))
+  return m ? parseInt(m[1], 10) : fallback
+}
+
 function clockMinutes(clock) {
   var m = /^([0-9]{2}):([0-9]{2})$/.exec(String(clock || ""))
   return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : -1

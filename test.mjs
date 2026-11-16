@@ -10,6 +10,7 @@ const C = new Function(src +
   "\nreturn { DEFAULTS, PERIOD_MIN, PERIOD_MAX, KEEP_MAX, KEEP_HOURS_MAX," +
   " DISK_MB_MAX, IDLE_MINUTES_MAX, JPEG_QUALITY_MIN, JPEG_QUALITY_MAX," +
   " normalize, parseClock, isWithinActiveHours," +
+  " formatClock, clockHour, clockMinute," +
   " toggleMonitor, isMonitorSelected, expandHome, shQuote, safeMonitor, stamp," +
   " groupDigits, formatAge, countUsage, ageUsage, budgetUsage, dirCheckScript," +
   " collapseHome, dirNotice, captureScript }")()
@@ -61,6 +62,16 @@ check("clock rejects minute 60", C.parseClock("23:60"), "")
 check("clock rejects prose", C.parseClock("abc"), "")
 check("clock rejects empty", C.parseClock(""), "")
 check("clock rejects null", C.parseClock(null), "")
+
+// ---- clock steppers: what the settings window turns a click into ----
+check("clock format pads both parts", C.formatClock(9, 5), "09:05")
+check("clock format clamps the hour", C.formatClock(24, 0), "23:00")
+check("clock format clamps the minute", C.formatClock(8, 60), "08:59")
+check("clock format survives the parser", C.parseClock(C.formatClock(22, 30)), "22:30")
+check("clock hour reads the hour", C.clockHour("22:30", 8), 22)
+check("clock hour falls back when the bound is empty", C.clockHour("", 8), 8)
+check("clock minute reads the minute", C.clockMinute("22:30", 0), 30)
+check("clock minute falls back on junk", C.clockMinute("nope", 0), 0)
 
 // ---- active hours: empty/equal = always, start > end wraps midnight ----
 const noon = new Date(2026, 8, 15, 12, 0)
@@ -409,5 +420,30 @@ for (const [key, value] of Object.entries(C.DEFAULTS)) {
 }
 for (const [key, [min, max]] of Object.entries(RANGES))
   check(`manifest range for ${key}`, [schema[key].min, schema[key].max], [min, max])
+
+// ---- the settings window keeps text inputs read-only at rest ----
+// Qt reads every clipboard change into each editable TextInput in the process,
+// unbounded, and the settings window lives in the shell's process. Only the
+// text field and the spin boxes instantiate that item, and the window is
+// unobservable from here, so the source is checked instead.
+const settings = readFileSync(new URL("./SettingsWindow.qml", import.meta.url), "utf8")
+check("the settings window has one text field",
+  (settings.match(/^\s*TextField \{/gm) || []).length, 1)
+check("that text field is gated on the edit target",
+  /readOnly: root\.editTarget !==/.test(settings), true)
+check("that text field caps what it stores",
+  /maximumLength: 1024/.test(settings), true)
+check("no number field bypasses the gate",
+  (settings.match(/^\s*NumberField \{/gm) || []).length, 0)
+check("the gate is cleared when the window opens",
+  /onOpenedChanged: \{\n\s*root\.editTarget = ""/.test(settings), true)
+check("opening moves focus off text inputs, so a click can open the gate",
+  /onOpenedChanged: \{[\s\S]*?card\.forceActiveFocus\(\)/.test(settings), true)
+check("opening resets the typed draft in the text field",
+  /onOpenedChanged: \{[\s\S]*?dirField\.text = root\.dirDraft/.test(settings), true)
+check("the active-hours toggle rejects equal bounds",
+  /activeHoursOn[\s\S]*?activeFrom !== root\.service\.config\.activeTo[\s\S]*?: false/.test(settings), true)
+check("the active-hours toggle restores distinct defaults when both bounds resolve equal",
+  /label: "Limit to active hours"[\s\S]*?from === to[\s\S]*?from = "08:00"[\s\S]*?to = "17:00"[\s\S]*?saveConfig/.test(settings), true)
 
 process.exit(failed ? 1 : 0)

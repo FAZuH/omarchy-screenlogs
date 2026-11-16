@@ -31,12 +31,22 @@ PanelWindow {
   readonly property color dim: Qt.darker(Color.popups.text, 1.45)
   readonly property string fontFamily: Style.font.family
 
-  // Text fields are drafts while typing; they commit on Enter and re-seed
+  // The directory is a draft while typing; it commits on Enter and re-seeds
   // from the config whenever the window opens, so a service write can't
   // clobber text mid-edit.
   property string dirDraft: ""
-  property string fromDraft: ""
-  property string toDraft: ""
+
+  // Which input may edit right now, "" for none. Qt reads the entire clipboard
+  // into every editable TextInput on each clipboard change, with no size cap
+  // (qquicktextinput.cpp q_canPasteChanged, qwaylanddataoffer.cpp readData), in
+  // this shell's process. Inputs therefore stay read-only until focused, so an
+  // idle settings window never receives clipboard data.
+  property string editTarget: ""
+
+  readonly property bool activeHoursOn: root.service
+    ? root.service.config.activeFrom !== "" && root.service.config.activeTo !== ""
+      && root.service.config.activeFrom !== root.service.config.activeTo
+    : false
 
   readonly property var screens: root.opened && root.service
     ? root.service.screenNames() : []
@@ -52,10 +62,90 @@ PanelWindow {
     wrapMode: Text.WordWrap
   }
 
-  onOpenedChanged: if (opened && root.service) {
-    root.dirDraft = root.service.config.dir
-    root.fromDraft = root.service.config.activeFrom
-    root.toDraft = root.service.config.activeTo
+  // NumberField's contentItem is an editable TextInput, so it follows the same
+  // clipboard rule as the text fields below.
+  component GatedNumberField: NumberField {
+    id: gated
+
+    property string editKey: ""
+
+    field.editable: root.editTarget === gated.editKey
+
+    Connections {
+      target: gated.field
+      function onActiveFocusChanged() {
+        root.noteFocus(gated.editKey, gated.field.activeFocus)
+      }
+    }
+  }
+
+  // Steppers instead of a typed HH:MM field: one less text input, and no
+  // invalid clock to reject.
+  component ClockRow: ColumnLayout {
+    id: clock
+
+    property string label: ""
+    property string editKey: ""
+    property int hour: 0
+    property int minute: 0
+    property bool usable: root.service !== null
+
+    signal picked(int hour, int minute)
+
+    spacing: Style.space(6)
+
+    Caption { text: clock.label }
+
+    RowLayout {
+      spacing: Style.space(8)
+
+      GatedNumberField {
+        editKey: clock.editKey + "Hour"
+        label: "hour"
+        from: 0
+        to: 23
+        stepSize: 1
+        value: clock.hour
+        foreground: root.text
+        accent: Color.accent
+        fontFamily: root.fontFamily
+        enabled: clock.usable
+        onModified: function(value) { clock.picked(value, clock.minute) }
+      }
+
+      GatedNumberField {
+        editKey: clock.editKey + "Minute"
+        label: "minute"
+        from: 0
+        to: 59
+        stepSize: 5
+        value: clock.minute
+        foreground: root.text
+        accent: Color.accent
+        fontFamily: root.fontFamily
+        enabled: clock.usable
+        onModified: function(value) { clock.picked(clock.hour, value) }
+      }
+    }
+  }
+
+  onOpenedChanged: {
+    root.editTarget = ""
+    if (opened && root.service) {
+      root.dirDraft = root.service.config.dir
+      // Typing breaks the text binding, so re-seeding the draft alone leaves
+      // the last typed value visible after a close and reopen.
+      dirField.text = root.dirDraft
+    }
+    // Qt restores focus to the last focused text input when the window is
+    // shown again. Without this, that field keeps focus but never emits
+    // activeFocusChanged, so a click cannot open its gate.
+    if (opened) card.forceActiveFocus()
+  }
+
+  function noteFocus(key, focused) {
+    if (focused) root.editTarget = key
+    else if (root.editTarget === key) root.editTarget = ""
   }
 
   function close() { root.opened = false }
@@ -147,8 +237,9 @@ PanelWindow {
             fontFamily: root.fontFamily
           }
 
-          NumberField {
+          GatedNumberField {
             Layout.fillWidth: true
+            editKey: "periodSec"
             label: "Every (seconds)"
             from: Capture.PERIOD_MIN
             to: Capture.PERIOD_MAX
@@ -175,56 +266,53 @@ PanelWindow {
               root.service.saveConfig({ pauseWhenLocked: !root.service.config.pauseWhenLocked })
           }
 
-          RowLayout {
+          Toggle {
             Layout.fillWidth: true
-            spacing: Style.space(10)
-
-            TextField {
-              id: fromField
-              Layout.fillWidth: true
-              placeholderText: "Active from (HH:MM)"
-              text: root.fromDraft
-              foreground: root.text
-              accent: Color.accent
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              enabled: root.service !== null
-              onAccepted: {
-                if (root.service) root.service.saveConfig({ activeFrom: text })
-                root.fromDraft = text
-                focus = false
+            label: "Limit to active hours"
+            checked: root.activeHoursOn
+            foreground: root.text
+            accent: Color.accent
+            fontFamily: root.fontFamily
+            enabled: root.service !== null
+            onClicked: {
+              if (!root.service) return
+              if (root.activeHoursOn) {
+                root.service.saveConfig({ activeFrom: "", activeTo: "" })
+                return
               }
-              Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Escape) {
-                  text = root.fromDraft
-                  focus = false
-                  event.accepted = true
-                }
+              var from = root.service.config.activeFrom || "08:00"
+              var to = root.service.config.activeTo || "17:00"
+              if (from === to) {
+                from = "08:00"
+                to = "17:00"
               }
+              root.service.saveConfig({ activeFrom: from, activeTo: to })
             }
+          }
 
-            TextField {
-              id: toField
-              Layout.fillWidth: true
-              placeholderText: "Active to (HH:MM)"
-              text: root.toDraft
-              foreground: root.text
-              accent: Color.accent
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.body
-              enabled: root.service !== null
-              onAccepted: {
-                if (root.service) root.service.saveConfig({ activeTo: text })
-                root.toDraft = text
-                focus = false
-              }
-              Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Escape) {
-                  text = root.toDraft
-                  focus = false
-                  event.accepted = true
-                }
-              }
+          ClockRow {
+            Layout.fillWidth: true
+            visible: root.activeHoursOn
+            label: "Active from"
+            editKey: "activeFrom"
+            hour: Capture.clockHour(root.service ? root.service.config.activeFrom : "", 8)
+            minute: Capture.clockMinute(root.service ? root.service.config.activeFrom : "", 0)
+            onPicked: function(hour, minute) {
+              if (!root.service) return
+              root.service.saveConfig({ activeFrom: Capture.formatClock(hour, minute) })
+            }
+          }
+
+          ClockRow {
+            Layout.fillWidth: true
+            visible: root.activeHoursOn
+            label: "Active to"
+            editKey: "activeTo"
+            hour: Capture.clockHour(root.service ? root.service.config.activeTo : "", 17)
+            minute: Capture.clockMinute(root.service ? root.service.config.activeTo : "", 0)
+            onPicked: function(hour, minute) {
+              if (!root.service) return
+              root.service.saveConfig({ activeTo: Capture.formatClock(hour, minute) })
             }
           }
 
@@ -232,8 +320,9 @@ PanelWindow {
             text: "Blank or equal bounds mean always active. Start later than the end wraps past midnight."
           }
 
-          NumberField {
+          GatedNumberField {
             Layout.fillWidth: true
+            editKey: "idleMinutes"
             label: "Pause after idle (minutes)"
             from: 0
             to: Capture.IDLE_MINUTES_MAX
@@ -294,9 +383,10 @@ PanelWindow {
               })
           }
 
-          NumberField {
+          GatedNumberField {
             Layout.fillWidth: true
             visible: root.service && root.service.config.format === "jpeg"
+            editKey: "jpegQuality"
             label: "JPEG quality"
             from: Capture.JPEG_QUALITY_MIN
             to: Capture.JPEG_QUALITY_MAX
@@ -319,6 +409,10 @@ PanelWindow {
             Layout.fillWidth: true
             placeholderText: Capture.DEFAULTS.dir
             text: root.dirDraft
+            maximumLength: 1024
+            // Read-only until focused; see editTarget.
+            readOnly: root.editTarget !== "dir"
+            onActiveFocusChanged: root.noteFocus("dir", activeFocus)
             foreground: root.text
             accent: Color.accent
             font.family: root.fontFamily
@@ -371,8 +465,9 @@ PanelWindow {
             fontFamily: root.fontFamily
           }
 
-          NumberField {
+          GatedNumberField {
             Layout.fillWidth: true
+            editKey: "keep"
             label: "Keep recent screenshots"
             from: 0
             to: Capture.KEEP_MAX
@@ -391,8 +486,9 @@ PanelWindow {
             text: root.service ? Capture.countUsage(root.service.fileCount) : ""
           }
 
-          NumberField {
+          GatedNumberField {
             Layout.fillWidth: true
+            editKey: "keepHours"
             label: "Keep screenshots newer than (hours)"
             from: 0
             to: Capture.KEEP_HOURS_MAX
@@ -412,8 +508,9 @@ PanelWindow {
               ? Capture.ageUsage(root.service.oldestSec, root.service.nowMs) : ""
           }
 
-          NumberField {
+          GatedNumberField {
             Layout.fillWidth: true
+            editKey: "maxDiskMb"
             label: "Directory budget (MB)"
             from: 0
             to: Capture.DISK_MB_MAX
