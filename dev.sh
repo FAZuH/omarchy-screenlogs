@@ -46,13 +46,26 @@ cmd_docs() {
         return 1
     fi
 
+    # mermaid-cli 12 uses puppeteer, whose bundled chrome-headless-shell is
+    # often missing or the wrong version; prefer an installed system browser.
+    local browser candidate
+    for candidate in chromium chromium-browser google-chrome google-chrome-stable; do
+        if command -v "$candidate" &> /dev/null; then
+            browser="$(command -v "$candidate")"
+            break
+        fi
+    done
+    if [ -n "$browser" ]; then
+        export PUPPETEER_EXECUTABLE_PATH="$browser"
+    fi
+
     mkdir -p docs/diagrams
 
     for file in docs/diagrams/*.mmd; do
         if [ -f "$file" ]; then
             filename=$(basename "$file" .mmd)
             inf "Compiling $filename.mmd..."
-            mmdc -i "$file" -o "docs/diagrams/${filename}.png" -b transparent -s 4 --width 3840 --height 2160
+            mmdc -i "$file" -o "docs/diagrams/${filename}.png" -b transparent -s 4 --size 3840
         fi
     done
 
