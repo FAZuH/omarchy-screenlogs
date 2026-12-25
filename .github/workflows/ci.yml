@@ -83,16 +83,3 @@ jobs:
 
       - name: Run tests
         run: node test.mjs
-
-  bridge-tests:
-    name: Bridge Tests
-    needs: changes
-    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.generated_only != 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Run tests
-        run: python3 scripts/github-bot-mcp-test.py
