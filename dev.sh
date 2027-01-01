@@ -41,22 +41,9 @@ dev_desc() {
 cmd_docs() {
     inf "Compiling Mermaid diagrams..."
 
-    if ! command -v mmdc &> /dev/null; then
-        err "mmdc not found — install @mermaid-js/mermaid-cli, then re-run"
+    if ! command -v opencode-diagram.sh &> /dev/null; then
+        err "opencode-diagram.sh not found — install it from FAZuH/agent scripts/, then re-run" >&2
         return 1
-    fi
-
-    # mermaid-cli 12 uses puppeteer, whose bundled chrome-headless-shell is
-    # often missing or the wrong version; prefer an installed system browser.
-    local browser candidate
-    for candidate in chromium chromium-browser google-chrome google-chrome-stable; do
-        if command -v "$candidate" &> /dev/null; then
-            browser="$(command -v "$candidate")"
-            break
-        fi
-    done
-    if [ -n "$browser" ]; then
-        export PUPPETEER_EXECUTABLE_PATH="$browser"
     fi
 
     mkdir -p docs/diagrams
@@ -65,7 +52,10 @@ cmd_docs() {
         if [ -f "$file" ]; then
             filename=$(basename "$file" .mmd)
             inf "Compiling $filename.mmd..."
-            mmdc -i "$file" -o "docs/diagrams/${filename}.png" -b transparent -s 4 --size 3840
+            if ! opencode-diagram.sh "$file"; then
+                err "Failed to render $filename.mmd" >&2
+                return 1
+            fi
         fi
     done
 
